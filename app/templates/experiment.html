@@ -1,0 +1,122 @@
+{% extends "base.html" %}
+{% block title %}Experiment · Experimentation Platform{% endblock %}
+{% block content %}
+<p class="eyebrow">Experiment readout</p>
+<h1 id="e-name">Loading…</h1>
+<p class="sub" id="e-hyp"></p>
+
+<div id="verdict"></div>
+
+<div class="kpis" id="kpis"></div>
+
+<div class="grid-2">
+  <div class="card">
+    <h2>Effect size — 95% CI vs zero</h2>
+    <div class="ci-line" id="ci"></div>
+    <p class="ci-note">Band = 95% confidence interval for (treatment − control).
+      If the band clears the zero line, the effect is significant at α = 0.05.</p>
+    <div id="arms"></div>
+  </div>
+
+  <div class="card" id="live-card" hidden>
+    <h2>Drive traffic (live demo)</h2>
+    <p class="note" style="margin-top:0">Simulate a batch of users hitting the experiment — assignment 50/50, outcomes drawn from the true rates below.</p>
+    <div class="controls">
+      <label>Users <input type="number" id="t-users" value="500" min="1" max="5000"></label>
+      <label>True control rate <input type="number" id="t-c" value="0.05" step="0.001"></label>
+      <label>True treatment rate <input type="number" id="t-t" value="0.058" step="0.001"></label>
+    </div>
+    <div class="controls" style="margin-top:.7rem">
+      <button class="primary" id="t-run">Send traffic</button>
+      <button class="ghost" id="assign-one">Assign one user</button>
+      <button class="ghost" id="complete">Mark completed</button>
+    </div>
+    <p class="note" id="t-out"></p>
+  </div>
+</div>
+
+<p><a href="/" style="color:var(--violet); font-weight:700; text-decoration:none">← All experiments</a></p>
+
+<script>
+const EXP_ID = {{ exp_id }};
+
+async function load() {
+  const d = await getJSON(`/api/experiments/${EXP_ID}/results`);
+  const e = d.experiment;
+  document.getElementById("e-name").textContent = e.name;
+  document.getElementById("e-hyp").textContent = e.hypothesis || "";
+  document.getElementById("live-card").hidden =
+    !(e.source === "live" && e.status === "running");
+
+  const v = d.verdict;
+  const progress = v.state === "collecting"
+    ? `<div class="progress"><i style="width:${v.progress_pct}%"></i></div>` : "";
+  document.getElementById("verdict").innerHTML =
+    `<div class="verdict ${v.state}">
+       <div class="label">${v.label}</div>
+       <div class="detail">${v.detail}</div>${progress}</div>`;
+
+  if (!d.result) {
+    document.getElementById("kpis").innerHTML = "";
+    document.getElementById("arms").innerHTML =
+      `<p class="note">Waiting for at least 20 users per arm.</p>`;
+    return;
+  }
+  const r = d.result;
+  document.getElementById("kpis").innerHTML = `
+    <div class="kpi"><div class="label">Control rate</div><div class="value">${pct(r.control_rate)}</div></div>
+    <div class="kpi"><div class="label">Treatment rate</div><div class="value">${pct(r.treatment_rate)}</div></div>
+    <div class="kpi"><div class="label">Relative lift</div><div class="value">${r.rel_lift_pct > 0 ? "+" : ""}${r.rel_lift_pct}%</div></div>
+    <div class="kpi"><div class="label">p-value</div><div class="value">${r.p_value}</div></div>
+    <div class="kpi"><div class="label">z statistic</div><div class="value">${r.z_stat}</div></div>`;
+
+  renderCILine(document.getElementById("ci"), r.ci_low, r.ci_high, r.abs_diff);
+
+  document.getElementById("arms").innerHTML = `
+    <table style="margin-top:.9rem"><thead><tr><th>Arm</th>
+    <th class="num">Users</th><th class="num">Conversions</th>
+    <th class="num">Rate</th></tr></thead><tbody>
+    <tr><td>Control</td><td class="num">${num(r.control_users)}</td>
+        <td class="num">${num(r.control_conversions)}</td>
+        <td class="num">${pct(r.control_rate)}</td></tr>
+    <tr><td>Treatment</td><td class="num">${num(r.treatment_users)}</td>
+        <td class="num">${num(r.treatment_conversions)}</td>
+        <td class="num">${pct(r.treatment_rate)}</td></tr>
+    </tbody></table>`;
+}
+
+document.getElementById("t-run").addEventListener("click", async () => {
+  try {
+    const d = await postJSON(`/api/experiments/${EXP_ID}/simulate-traffic`, {
+      users: +document.getElementById("t-users").value,
+      true_control_rate: +document.getElementById("t-c").value,
+      true_treatment_rate: +document.getElementById("t-t").value,
+    });
+    document.getElementById("t-out").textContent = `+${d.added} users recorded.`;
+    load();
+  } catch (e) { document.getElementById("t-out").textContent = "Error: " + e.message; }
+});
+
+document.getElementById("assign-one").addEventListener("click", async () => {
+  try {
+    const d = await postJSON(`/api/experiments/${EXP_ID}/assign`);
+    const converted = confirm(`User ${d.user_ref} -> ${d.arm}.\nOK = converted, Cancel = did not convert`);
+    await postJSON(`/api/experiments/${EXP_ID}/outcome`,
+                   { user_ref: d.user_ref, converted });
+    document.getElementById("t-out").textContent =
+      `User ${d.user_ref} (${d.arm}) recorded as ${converted ? "converted" : "not converted"}.`;
+    load();
+  } catch (e) { document.getElementById("t-out").textContent = "Error: " + e.message; }
+});
+
+document.getElementById("complete").addEventListener("click", async () => {
+  await postJSON(`/api/experiments/${EXP_ID}/complete`);
+  load();
+});
+
+load().catch(e => {
+  document.getElementById("e-name").textContent = "Experiment not found";
+  document.getElementById("e-hyp").textContent = e.message;
+});
+</script>
+{% endblock %}

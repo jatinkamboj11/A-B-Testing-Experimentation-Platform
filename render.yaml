@@ -1,0 +1,9 @@
+# One-click deploy for Render (free tier).
+# Build imports the real 588K-user experiment and seeds the live demo.
+services:
+  - type: web
+    name: ab-experimentation-platform
+    runtime: python
+    buildCommand: pip install -r requirements.txt && python etl/load_data.py
+    startCommand: uvicorn app.main:app --host 0.0.0.0 --port $PORT
+    plan: free

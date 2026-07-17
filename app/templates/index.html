@@ -1,0 +1,110 @@
+{% extends "base.html" %}
+{% block title %}Experiments · Experimentation Platform{% endblock %}
+{% block content %}
+<p class="eyebrow">A/B testing · run it properly</p>
+<h1>Experiments</h1>
+<p class="sub">Set up a test with a sample-size plan, assign users, and read out results only when they're statistically callable.</p>
+
+<div class="grid-2">
+  <div>
+    <div id="exp-list"><div class="loading">Loading experiments…</div></div>
+
+    <div class="card">
+      <h2>New experiment</h2>
+      <form class="stack" id="new-exp" autocomplete="off">
+        <label>Name
+          <input type="text" id="ne-name" placeholder="e.g. Free-shipping banner test" required></label>
+        <label>Hypothesis
+          <input type="text" id="ne-hyp" placeholder="What do you expect and why?"></label>
+        <div class="row">
+          <label>Baseline conversion rate
+            <input type="number" id="ne-base" value="0.05" step="0.001" min="0.001" max="0.99"></label>
+          <label>Min. detectable lift (relative)
+            <input type="number" id="ne-mde" value="0.10" step="0.01" min="0.01" max="2"></label>
+        </div>
+        <button class="primary" type="submit">Create — plan my sample size</button>
+        <p class="note" id="ne-out"></p>
+      </form>
+    </div>
+  </div>
+
+  <div>
+    <div class="card">
+      <h2>Sample-size calculator</h2>
+      <p class="note" style="margin-top:0">How many users do you need before a result means anything?</p>
+      <div class="controls">
+        <label>Baseline rate
+          <input type="number" id="sc-base" value="0.05" step="0.001" min="0.001" max="0.99"></label>
+        <label>Relative MDE
+          <input type="number" id="sc-mde" value="0.10" step="0.01" min="0.01" max="2"></label>
+        <button class="ghost" id="sc-run">Calculate</button>
+      </div>
+      <div class="result-box" id="sc-out" hidden></div>
+    </div>
+
+    <div class="card">
+      <h2>Why you can't peek</h2>
+      <p class="note" style="margin-top:0">Monte-Carlo A/A demo: both arms identical, so any "significant" result is a false positive. Checking repeatedly and stopping at the first p&nbsp;&lt;&nbsp;0.05:</p>
+      <div class="result-box" id="pk-out"><span class="loading">running simulation…</span></div>
+      <p class="note" style="margin-top:.6rem">This is why the platform withholds verdicts until an experiment reaches its planned sample size.</p>
+    </div>
+  </div>
+</div>
+
+<script>
+async function loadExperiments() {
+  const { experiments } = await getJSON("/api/experiments");
+  document.getElementById("exp-list").innerHTML = experiments.map(e => {
+    const users = e.control_users + e.treatment_users;
+    const tags =
+      `<span class="tag ${e.status}">${e.status}</span>` +
+      (e.source === "imported" ? `<span class="tag real">real data</span>` : "");
+    return `<a class="exp" href="/experiment/${e.id}">
+      <span class="name">${e.name}</span>${tags}
+      <div class="meta">${num(users)} users · ${e.metric}` +
+      (e.planned_n_per_arm ? ` · planned ${num(e.planned_n_per_arm)}/arm` : "") +
+      `</div></a>`;
+  }).join("");
+}
+
+document.getElementById("new-exp").addEventListener("submit", async (ev) => {
+  ev.preventDefault();
+  try {
+    const d = await postJSON("/api/experiments", {
+      name: document.getElementById("ne-name").value,
+      hypothesis: document.getElementById("ne-hyp").value,
+      baseline_rate: +document.getElementById("ne-base").value,
+      mde_rel: +document.getElementById("ne-mde").value,
+    });
+    document.getElementById("ne-out").textContent =
+      `Created — plan: ${num(d.planned_n_per_arm)} users per arm. Opening…`;
+    setTimeout(() => location.href = `/experiment/${d.id}`, 700);
+  } catch (e) {
+    document.getElementById("ne-out").textContent = "Error: " + e.message;
+  }
+});
+
+document.getElementById("sc-run").addEventListener("click", async () => {
+  const base = document.getElementById("sc-base").value;
+  const mde = document.getElementById("sc-mde").value;
+  try {
+    const d = await getJSON(`/api/stats/sample-size?baseline_rate=${base}&mde_rel=${mde}`);
+    const box = document.getElementById("sc-out");
+    box.hidden = false;
+    box.textContent =
+      `${num(d.required_n_per_arm)} users per arm (${num(d.required_n_total)} total) ` +
+      `to detect ${base} -> ${d.target_rate} at alpha=${d.alpha}, power=${d.power}`;
+  } catch (e) { alert(e.message); }
+});
+
+getJSON("/api/stats/peeking-demo").then(d => {
+  document.getElementById("pk-out").innerHTML =
+    `single test at the end: <b>${d.false_positive_rate_single_test_pct}%</b> false positives<br>` +
+    `peek &amp; stop early: <b>${d.false_positive_rate_with_peeking_pct}%</b> false positives ` +
+    `(${d.looks} looks, ${num(d.sims)} simulated A/A tests)`;
+}).catch(() => {});
+
+loadExperiments().catch(e => document.getElementById("exp-list").innerHTML =
+  `<p class="note">Could not load (${e.message}). Did you run etl/load_data.py?</p>`);
+</script>
+{% endblock %}
